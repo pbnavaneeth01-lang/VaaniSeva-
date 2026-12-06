@@ -1,0 +1,962 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VaaniSeva — Voice Scheme & Eligibility Co-Pilot</title>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+
+    body {
+      margin: 0;
+      background: #f4f6fb;
+      color: #111827;
+      padding: 20px;
+    }
+
+    .container {
+      max-width: 920px;
+      margin: 0 auto;
+    }
+
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .badge {
+      background: #eef2ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .card {
+      background: #fff;
+      border: 1px solid #e5e7eb;
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 16px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.03);
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    select,
+    input[type="text"] {
+      padding: 12px 14px;
+      border: 1px solid #d1d5db;
+      border-radius: 10px;
+      font-size: 15px;
+    }
+
+    input[type="text"] {
+      flex: 1;
+      min-width: 220px;
+    }
+
+    button {
+      padding: 12px 18px;
+      border: none;
+      border-radius: 10px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .btn-mic {
+      background: #111827;
+      color: #fff;
+    }
+
+    .btn-mic.listening {
+      background: #dc2626;
+      animation: pulse 1.2s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.82; }
+    }
+
+    .btn-send {
+      background: #2563eb;
+      color: #fff;
+    }
+
+    .btn-action {
+      background: #059669;
+      color: #fff;
+      padding: 10px 14px;
+      font-size: 14px;
+    }
+
+    .btn-speak {
+      background: #e5e7eb;
+      color: #111827;
+      padding: 8px 14px;
+      font-size: 13px;
+    }
+
+    .samples {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .chip {
+      background: #f3f4f6;
+      border: 1px solid #e5e7eb;
+      border-radius: 999px;
+      padding: 8px 13px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    .chip:hover {
+      background: #e5e7eb;
+    }
+
+    .reply-box {
+      background: #eff6ff;
+      border-left: 4px solid #2563eb;
+      padding: 14px;
+      border-radius: 8px;
+      margin-bottom: 14px;
+    }
+
+    .copilot-box {
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      padding: 16px;
+      border-radius: 10px;
+      margin-bottom: 14px;
+    }
+
+    .result-item {
+      border: 1px solid #e5e7eb;
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 10px;
+    }
+
+    .result-item h4 {
+      margin: 0 0 6px;
+    }
+
+    .result-item p {
+      margin: 0 0 8px;
+      color: #374151;
+      line-height: 1.45;
+    }
+
+    .meta {
+      font-size: 13px;
+      color: #4b5563;
+    }
+
+    .live-heard {
+      font-size: 13px;
+      color: #dc2626;
+      font-weight: 500;
+      margin-bottom: 10px;
+      display: none;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+
+    <div class="header">
+      <div>
+        <h1 style="margin:0;">VaaniSeva</h1>
+        <div class="meta" data-i18n="Voice Scheme Finder & Eligibility Co-Pilot • No English Forms">
+          Voice Scheme Finder & Eligibility Co-Pilot • No English Forms
+        </div>
+      </div>
+
+      <div class="badge">
+        Homingo Track C2 • Voice Interface
+      </div>
+    </div>
+
+    <div class="card">
+
+      <div class="controls">
+        <select id="langSelect" aria-label="Language">
+          <option value="en-IN">English (India)</option>
+          <option value="hi-IN">हिन्दी (Hindi)</option>
+          <option value="kn-IN">ಕನ್ನಡ (Kannada)</option>
+          <option value="te-IN">తెలుగు (Telugu)</option>
+          <option value="mr-IN">मराठी (Marathi)</option>
+          <option value="ta-IN">தமிழ் (Tamil)</option>
+        </select>
+
+        <button
+          id="micBtn"
+          class="btn-mic"
+          type="button"
+          data-i18n="Start Speaking">
+          Start Speaking
+        </button>
+      </div>
+
+      <div id="liveHeard" class="live-heard"></div>
+
+      <div class="controls">
+        <input
+          id="queryInput"
+          type="text"
+          data-i18n-placeholder="Speak or type what help you need (loan, farmer subsidy, health, housing)..."
+          placeholder="Speak or type what help you need (loan, farmer subsidy, health, housing)..."
+        />
+
+        <button
+          id="sendBtn"
+          class="btn-send"
+          type="button"
+          data-i18n="Ask">
+          Ask
+        </button>
+      </div>
+
+      <div class="samples">
+        <button class="chip" type="button"
+          data-q="Agriculture schemes for farmers in Andhra Pradesh"
+          data-i18n="AP Farmer Schemes">
+          AP Farmer Schemes
+        </button>
+
+        <button class="chip" type="button"
+          data-q="Agriculture schemes for farmers in Karnataka"
+          data-i18n="Karnataka Farmer Schemes">
+          Karnataka Farmer Schemes
+        </button>
+
+        <button class="chip" type="button"
+          data-q="Small business loan and MSME schemes in India"
+          data-i18n="Small Business & MSME">
+          Small Business & MSME
+        </button>
+
+        <button class="chip" type="button"
+          data-q="Health insurance and hospital schemes for families"
+          data-i18n="Health & Hospital">
+          Health & Hospital
+        </button>
+
+        <button class="chip" type="button"
+          data-q="Student scholarship and skill training schemes"
+          data-i18n="Student & Skill">
+          Student & Skill
+        </button>
+      </div>
+    </div>
+
+    <div class="card" id="outputCard" style="display:none;">
+
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+
+        <div class="meta" id="statusMeta"></div>
+
+        <div style="display:flex; gap:8px;">
+          <button
+            id="speakBtn"
+            class="btn-speak"
+            type="button"
+            data-i18n="Read Aloud">
+            Read Aloud
+          </button>
+
+          <button
+            id="copilotStartBtn"
+            class="btn-action"
+            type="button"
+            data-i18n="Check Eligibility by Voice">
+            Check Eligibility by Voice
+          </button>
+        </div>
+      </div>
+
+      <div class="reply-box">
+        <strong data-i18n="Assistant Response:">
+          Assistant Response:
+        </strong>
+
+        <div id="spokenReplyText" style="margin-top:4px;"></div>
+      </div>
+
+      <div
+        id="copilotBox"
+        class="copilot-box"
+        style="display:none;">
+
+        <strong id="copilotTitle"></strong>
+
+        <div
+          id="copilotBody"
+          style="margin-top:8px; line-height:1.5;">
+        </div>
+      </div>
+
+      <div id="resultsList"></div>
+    </div>
+  </div>
+
+  <script>
+    const langSelect = document.getElementById("langSelect");
+    const micBtn = document.getElementById("micBtn");
+    const liveHeard = document.getElementById("liveHeard");
+    const queryInput = document.getElementById("queryInput");
+    const sendBtn = document.getElementById("sendBtn");
+    const speakBtn = document.getElementById("speakBtn");
+    const copilotStartBtn = document.getElementById("copilotStartBtn");
+    const outputCard = document.getElementById("outputCard");
+    const statusMeta = document.getElementById("statusMeta");
+    const spokenReplyText = document.getElementById("spokenReplyText");
+    const copilotBox = document.getElementById("copilotBox");
+    const copilotTitle = document.getElementById("copilotTitle");
+    const copilotBody = document.getElementById("copilotBody");
+    const resultsList = document.getElementById("resultsList");
+
+    let latestSpokenReply = "";
+    let lastQueryRaw = "";
+    let currentAudio = null;
+    let uiBusy = false;
+
+    let copilotStep = -1;
+    let copilotAnswers = [];
+
+    // Initial question for the eligibility assessment.
+    let COPILOT_QUESTIONS_EN = [
+      "Step 1: What is your occupation or category? For example, student, farmer, business owner, woman, senior citizen, or unemployed."
+    ];
+
+    // Conversation history for follow-up questions.
+    let conversationHistory = [];
+
+    async function translateBatch(texts, lang, sourceLang = "auto") {
+      if (!texts.length) return texts;
+
+      if (
+        lang === "en-IN" &&
+        (sourceLang === "en" || sourceLang === "en-IN")
+      ) {
+        return texts;
+      }
+
+      const cacheKey =
+        `vaaniseva_tr_${lang}_${sourceLang}_${JSON.stringify(texts)}`;
+
+      const cached = localStorage.getItem(cacheKey);
+
+      if (cached) {
+        try {
+          return JSON.parse(cached);
+        } catch {}
+      }
+
+      try {
+        const res = await fetch("/api/translate-batch", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            texts,
+            lang,
+            source_lang: sourceLang
+          })
+        });
+
+        const data = await res.json();
+        const result = data.translations || texts;
+
+        localStorage.setItem(cacheKey, JSON.stringify(result));
+
+        return result;
+
+      } catch {
+        return texts;
+      }
+    }
+
+    async function translateEntireUI(lang) {
+      const nodes = Array.from(
+        document.querySelectorAll("[data-i18n]")
+      );
+
+      const placeholders = Array.from(
+        document.querySelectorAll("[data-i18n-placeholder]")
+      );
+
+      const rawTexts = [
+        ...nodes.map(el => el.dataset.i18n),
+        ...placeholders.map(el => el.dataset.i18nPlaceholder)
+      ];
+
+      const translated = await translateBatch(
+        rawTexts,
+        lang,
+        "en"
+      );
+
+      nodes.forEach((el, idx) => {
+        el.textContent = translated[idx];
+      });
+
+      placeholders.forEach((el, idx) => {
+        el.placeholder = translated[nodes.length + idx];
+      });
+    }
+
+    function speakText(text, lang) {
+      if (!text) return;
+
+      if (currentAudio) {
+        currentAudio.pause();
+        currentAudio = null;
+      }
+
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+
+      const voices = ("speechSynthesis" in window)
+        ? window.speechSynthesis.getVoices()
+        : [];
+
+      const baseLang = (lang || "en")
+        .split("-")[0]
+        .toLowerCase();
+
+      const localVoice = voices.find(v =>
+        v.lang.toLowerCase().startsWith(baseLang)
+      );
+
+      if (localVoice) {
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = lang;
+        utter.voice = localVoice;
+        window.speechSynthesis.speak(utter);
+
+      } else {
+        const shortText = text.slice(0, 190);
+
+        currentAudio = new Audio(
+          `/api/tts?lang=${encodeURIComponent(lang)}&text=${encodeURIComponent(shortText)}`
+        );
+
+        currentAudio.play().catch(() => {});
+      }
+    }
+
+    async function renderResults(
+      results,
+      replyText,
+      queryLabel,
+      sourceMode,
+      lang
+    ) {
+      latestSpokenReply = replyText;
+      outputCard.style.display = "block";
+
+      statusMeta.textContent =
+        `${queryLabel} • ${sourceMode}`;
+
+      spokenReplyText.textContent = replyText;
+
+      const [docLabel, linkLabel] = await translateBatch(
+        ["Required Documents:", "Official Portal ↗"],
+        lang,
+        "en"
+      );
+
+      resultsList.innerHTML = results.map(item => `
+        <div class="result-item">
+          <h4>${escapeHtml(item.title)}</h4>
+
+          <p>${escapeHtml(item.summary)}</p>
+
+          <div class="meta">
+            <strong>${escapeHtml(docLabel)}</strong>
+            ${escapeHtml((item.documents || []).join(", "))}
+          </div>
+
+          <div class="meta" style="margin-top:4px;">
+            <a
+              href="${escapeAttr(item.url)}"
+              target="_blank"
+              rel="noopener">
+              ${escapeHtml(linkLabel)}
+            </a>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    // Start the eligibility assessment.
+    async function startEligibilityCopilot() {
+      copilotStep = 0;
+      copilotAnswers = [];
+
+      COPILOT_QUESTIONS_EN = [
+        "Step 1: What is your occupation or category? For example, student, farmer, business owner, woman, senior citizen, or unemployed."
+      ];
+
+      outputCard.style.display = "block";
+      resultsList.innerHTML = "";
+      copilotBox.style.display = "block";
+
+      const [title, q1] = await translateBatch(
+        [
+          "Personalized Voice Eligibility Assessment",
+          COPILOT_QUESTIONS_EN[0]
+        ],
+        langSelect.value,
+        "en"
+      );
+
+      copilotTitle.textContent = title;
+      copilotBody.textContent = q1;
+
+      latestSpokenReply = q1;
+      spokenReplyText.textContent = q1;
+
+      speakText(q1, langSelect.value);
+    }
+
+    // Process each answer and ask the next question.
+    async function handleCopilotAnswer(answerText) {
+      copilotAnswers.push(answerText);
+
+      // After the user identifies their category,
+      // prepare questions specifically for that category.
+      if (copilotStep === 0) {
+        let followUpQuestions = [];
+
+        const category = answerText.toLowerCase();
+
+        if (category.includes("student")) {
+          followUpQuestions = [
+            "Which state do you live in?",
+            "What course and year of study are you currently pursuing?",
+            "What is your approximate annual family income?"
+          ];
+
+        } else if (
+          category.includes("farmer") ||
+          category.includes("agriculture")
+        ) {
+          followUpQuestions = [
+            "Which state do you live in?",
+            "Do you own agricultural land, lease land, or work as a farm labourer?",
+            "What crops do you cultivate, and approximately how much land do you cultivate?"
+          ];
+
+        } else if (
+          category.includes("business") ||
+          category.includes("shopkeeper") ||
+          category.includes("entrepreneur")
+        ) {
+          followUpQuestions = [
+            "Which state and district is your business located in?",
+            "What type of business do you operate or plan to start?",
+            "Approximately how much financial assistance do you need?"
+          ];
+
+        } else if (
+          category.includes("senior") ||
+          category.includes("elderly") ||
+          category.includes("pension")
+        ) {
+          followUpQuestions = [
+            "What is your age?",
+            "Which state do you live in?",
+            "Are you currently receiving any government pension?"
+          ];
+
+        } else if (
+          category.includes("unemployed") ||
+          category.includes("job seeker")
+        ) {
+          followUpQuestions = [
+            "Which state do you live in?",
+            "What is your highest educational qualification?",
+            "Are you looking for a job, skill training, or financial assistance?"
+          ];
+
+        } else if (
+          category.includes("woman") ||
+          category.includes("women")
+        ) {
+          followUpQuestions = [
+            "Which state do you live in?",
+            "Are you employed, self-employed, a student, or a homemaker?",
+            "What kind of assistance are you looking for?"
+          ];
+
+        } else {
+          followUpQuestions = [
+            "Which state do you live in?",
+            "What kind of government assistance are you looking for?",
+            "What is your approximate annual family income?"
+          ];
+        }
+
+        COPILOT_QUESTIONS_EN = [
+          "What is your occupation or category?",
+          ...followUpQuestions
+        ];
+      }
+
+      copilotStep += 1;
+
+      if (copilotStep < COPILOT_QUESTIONS_EN.length) {
+        const [nextQ, heardLabel] = await translateBatch(
+          [
+            COPILOT_QUESTIONS_EN[copilotStep],
+            "You said:"
+          ],
+          langSelect.value,
+          "en"
+        );
+
+        copilotBody.innerHTML =
+          `<div><strong>${escapeHtml(heardLabel)}</strong> ${escapeHtml(answerText)}</div>
+           <div style="margin-top:6px;">${escapeHtml(nextQ)}</div>`;
+
+        latestSpokenReply = nextQ;
+        spokenReplyText.textContent = nextQ;
+
+        speakText(nextQ, langSelect.value);
+
+      } else {
+        const summaryEn =
+          "Your eligibility information has been collected. " +
+          "Your answers: " + copilotAnswers.join(" | ") +
+          ". These details can help identify relevant government schemes. " +
+          "This is not a confirmation of eligibility. " +
+          "Please verify the scheme's official eligibility conditions and required documents.";
+
+        const [summaryLocal, readyTitle] = await translateBatch(
+          [
+            summaryEn,
+            "Eligibility Assessment Summary"
+          ],
+          langSelect.value,
+          "en"
+        );
+
+        copilotStep = -1;
+
+        copilotTitle.textContent = readyTitle;
+        copilotBody.textContent = summaryLocal;
+
+        latestSpokenReply = summaryLocal;
+        spokenReplyText.textContent = summaryLocal;
+
+        speakText(summaryLocal, langSelect.value);
+      }
+    }
+
+    async function runQuery(customText) {
+      const q = (customText ?? queryInput.value).trim();
+
+      if (!q || uiBusy) return;
+
+      queryInput.value = q;
+      lastQueryRaw = q;
+
+      // If the eligibility assessment is active,
+      // treat the typed or spoken text as an assessment answer.
+      if (copilotStep >= 0) {
+        await handleCopilotAnswer(q);
+        queryInput.value = "";
+        return;
+      }
+
+      uiBusy = true;
+      sendBtn.disabled = true;
+
+      outputCard.style.display = "block";
+      statusMeta.textContent = "...";
+
+      try {
+        const res = await fetch("/api/voice-query", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            query: q,
+            lang: langSelect.value,
+            history: conversationHistory.slice(-8)
+          })
+        });
+
+        const data = await res.json();
+
+        if (!res.ok) {
+          throw new Error(data.error || "Request failed");
+        }
+
+        copilotBox.style.display = "none";
+
+        await renderResults(
+          data.engine?.results || [],
+          data.spoken_reply || "",
+          data.query || q,
+          data.engine?.source_mode || "ready",
+          langSelect.value
+        );
+
+        speakText(
+          latestSpokenReply,
+          langSelect.value
+        );
+
+        // Save this conversation for follow-up questions.
+        conversationHistory.push(
+          { role: "user", content: q },
+          {
+            role: "assistant",
+            content: data.spoken_reply || ""
+          }
+        );
+
+        // Keep only the latest 8 messages.
+        conversationHistory =
+          conversationHistory.slice(-8);
+
+      } catch (err) {
+        spokenReplyText.textContent = err.message;
+        resultsList.innerHTML = "";
+
+      } finally {
+        uiBusy = false;
+        sendBtn.disabled = false;
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str || "").replace(/[&<>"']/g, m => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+      }[m]));
+    }
+
+    function escapeAttr(str) {
+      return String(str || "#").replace(/"/g, "&quot;");
+    }
+
+    // Voice recognition setup.
+    const SpeechRec =
+      window.SpeechRecognition ||
+      window.webkitSpeechRecognition;
+
+    let recognition = null;
+    let isListening = false;
+    let finalTranscript = "";
+    let silenceTimer = null;
+
+    function stopListeningAndSubmit() {
+      if (silenceTimer) {
+        clearTimeout(silenceTimer);
+      }
+
+      if (recognition && isListening) {
+        recognition.stop();
+      }
+    }
+
+    if (SpeechRec) {
+      recognition = new SpeechRec();
+
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
+
+      recognition.onresult = (event) => {
+        let interim = "";
+
+        for (
+          let i = event.resultIndex;
+          i < event.results.length;
+          i++
+        ) {
+          const piece = event.results[i][0].transcript;
+
+          if (event.results[i].isFinal) {
+            finalTranscript += piece + " ";
+          } else {
+            interim += piece;
+          }
+        }
+
+        const combined =
+          (finalTranscript + interim).trim();
+
+        queryInput.value = combined;
+
+        liveHeard.style.display = "block";
+        liveHeard.textContent = `"${combined}"`;
+
+        if (silenceTimer) {
+          clearTimeout(silenceTimer);
+        }
+
+        silenceTimer = setTimeout(
+          () => stopListeningAndSubmit(),
+          2200
+        );
+      };
+
+      recognition.onend = () => {
+        if (silenceTimer) {
+          clearTimeout(silenceTimer);
+        }
+
+        isListening = false;
+        micBtn.classList.remove("listening");
+
+        translateEntireUI(langSelect.value);
+
+        liveHeard.style.display = "none";
+
+        const spoken =
+          (finalTranscript || queryInput.value).trim();
+
+        finalTranscript = "";
+
+        if (spoken) {
+          runQuery(spoken);
+        }
+      };
+
+      recognition.onerror = () => {
+        if (silenceTimer) {
+          clearTimeout(silenceTimer);
+        }
+
+        isListening = false;
+        micBtn.classList.remove("listening");
+        liveHeard.style.display = "none";
+      };
+
+    } else {
+      micBtn.disabled = true;
+    }
+
+    micBtn.addEventListener("click", async () => {
+      if (!recognition) return;
+
+      if (!isListening) {
+        finalTranscript = "";
+
+        recognition.lang = langSelect.value;
+        isListening = true;
+
+        micBtn.classList.add("listening");
+
+        const [stopLabel] = await translateBatch(
+          ["Listening... (Tap to finish)"],
+          langSelect.value,
+          "en"
+        );
+
+        micBtn.textContent = stopLabel;
+
+        recognition.start();
+
+      } else {
+        stopListeningAndSubmit();
+      }
+    });
+
+    // Change the interface language.
+    langSelect.addEventListener("change", async () => {
+      const lang = langSelect.value;
+
+      await translateEntireUI(lang);
+
+      if (
+        outputCard.style.display !== "none" &&
+        lastQueryRaw &&
+        copilotStep < 0
+      ) {
+        await runQuery(lastQueryRaw);
+
+      } else {
+        const [greeting] = await translateBatch(
+          [
+            "Hello! Tell me what scheme or support you are looking for."
+          ],
+          lang,
+          "en"
+        );
+
+        speakText(greeting, lang);
+      }
+    });
+
+    // Button and keyboard events.
+    sendBtn.addEventListener("click", () => runQuery());
+
+    queryInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        runQuery();
+      }
+    });
+
+    speakBtn.addEventListener("click", () => {
+      speakText(latestSpokenReply, langSelect.value);
+    });
+
+    copilotStartBtn.addEventListener(
+      "click",
+      startEligibilityCopilot
+    );
+
+    // Sample query buttons.
+    document.querySelectorAll(".chip").forEach(chip => {
+      chip.addEventListener("click", () => {
+        copilotStep = -1;
+        runQuery(chip.dataset.q);
+      });
+    });
+
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.onvoiceschanged = () => {
+        window.speechSynthesis.getVoices();
+      };
+    }
+  </script>
+</body>
+</html>

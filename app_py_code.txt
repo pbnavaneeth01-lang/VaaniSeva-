@@ -1,0 +1,651 @@
+import json
+import random
+import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from urllib.parse import quote_plus, urlparse
+
+import requests
+from flask import Flask, Response, jsonify, request, send_from_directory
+
+
+app = Flask(__name__, static_folder=".")
+
+LANG_CODE_MAP = {
+    "en-IN": "en",
+    "hi-IN": "hi",
+    "kn-IN": "kn",
+    "te-IN": "te",
+    "mr-IN": "mr",
+    "ta-IN": "ta",
+}
+
+_CACHE = {}
+
+# Keywords are deliberately broad so that common ways of describing a need
+# are recognized even when the user does not use the exact category name.
+CATEGORY_KEYWORDS = {
+    "student": [
+        "student", "scholarship", "college", "school", "education",
+        "tuition", "fees", "engineering", "university", "hostel",
+        "post matric", "post-matric", "study", "exam", "course",
+    ],
+    "farmer": [
+        "farmer", "farming", "agriculture", "agricultural", "crop",
+        "land", "irrigation", "kisan", "cultivation", "fertilizer",
+        "seeds", "dairy", "fisheries", "farm labour",
+    ],
+    "business": [
+        "business", "msme", "entrepreneur", "startup", "shop",
+        "enterprise", "business loan", "self employment", "vendor",
+        "small business", "micro enterprise",
+    ],
+    "health": [
+        "health", "hospital", "medical", "treatment", "surgery",
+        "medicine", "insurance", "healthcare", "patient",
+    ],
+    "housing": [
+        "housing", "house", "home", "construction", "awas",
+        "shelter", "housing loan", "roof",
+    ],
+    "employment": [
+        "job", "employment", "unemployed", "skill training",
+        "vocational", "job training", "livelihood", "placement",
+    ],
+    "women": [
+        "women", "woman", "widow", "girl", "female",
+        "maternity", "self help group", "self-help group",
+    ],
+    "senior_citizen": [
+        "senior citizen", "old age", "elderly", "pension",
+        "aged people", "retirement",
+    ],
+}
+
+STATE_NAMES = [
+    "andhra pradesh", "arunachal pradesh", "assam", "bihar",
+    "chhattisgarh", "goa", "gujarat", "haryana", "himachal pradesh",
+    "jharkhand", "karnataka", "kerala", "madhya pradesh",
+    "maharashtra", "manipur", "meghalaya", "mizoram", "nagaland",
+    "odisha", "punjab", "rajasthan", "sikkim", "tamil nadu",
+    "telangana", "tripura", "uttar pradesh", "uttarakhand",
+    "west bengal", "delhi", "jammu and kashmir", "ladakh",
+]
+
+
+def detect_intent(query: str) -> dict:
+    """Detect the requested assistance category and Indian state."""
+    q = (query or "").lower()
+    detected = [
+        category
+        for category, keywords in CATEGORY_KEYWORDS.items()
+        if any(keyword in q for keyword in keywords)
+    ]
+    detected_state = next((state for state in STATE_NAMES if state in q), "")
+    return {
+        "categories": detected,
+        "state": detected_state,
+        "is_specific": bool(detected),
+    }
+
+
+def is_relevant_result(item: dict, intent: dict) -> bool:
+    """Keep AI results related to the user's requested category."""
+    categories = intent.get("categories", [])
+    if not categories:
+        return True
+
+    content = (
+        str(item.get("title", "")) + " " +
+        str(item.get("summary", ""))
+    ).lower()
+
+    return any(
+        any(keyword in content for keyword in CATEGORY_KEYWORDS.get(category, []))
+        for category in categories
+    )
+
+
+def is_official_government_url(url: str) -> bool:
+    """Accept HTTPS URLs on recognized Indian government domains."""
+    try:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        allowed_domains = (
+            "gov.in",
+            "nic.in",
+            "india.gov.in",
+            "myscheme.gov.in",
+        )
+        return (
+            parsed.scheme == "https"
+            and any(
+                host == domain or host.endswith("." + domain)
+                for domain in allowed_domains
+            )
+        )
+    except Exception:
+        return False
+
+
+def _translate_google_gtx(text: str, target_lang: str, source_lang: str = "auto") -> str:
+    response = requests.get(
+        "https://translate.googleapis.com/translate_a/single",
+        params={
+            "client": "gtx",
+            "sl": source_lang,
+            "tl": target_lang,
+            "dt": "t",
+            "q": text,
+        },
+        headers={"User-Agent": "Mozilla/5.0"},
+        timeout=4.0,
+    )
+    response.raise_for_status()
+    data = response.json()
+    translated = "".join(
+        part[0] for part in data[0] if part and part[0]
+    ).strip()
+    if not translated:
+        raise ValueError("Empty translation")
+    return translated
+
+
+def _translate_mymemory(text: str, target_lang: str, source_lang: str = "en") -> str:
+    source = "en" if source_lang == "auto" else source_lang
+    if source == target_lang:
+        return text
+    response = requests.get(
+        "https://api.mymemory.translated.net/get",
+        params={
+            "q": text[:400],
+            "langpair": f"{source}|{target_lang}",
+        },
+        timeout=4.0,
+    )
+    response.raise_for_status()
+    data = response.json()
+    translated = (data.get("responseData") or {}).get(
+        "translatedText", ""
+    ).strip()
+    if not translated or translated.upper().startswith("MYMEMORY WARNING"):
+        raise ValueError("Invalid MyMemory response")
+    return translated
+
+
+def translate_text(text: str, target_lang: str, source_lang: str = "auto") -> str:
+    if not text or not text.strip():
+        return text
+    if target_lang == "en" and source_lang in ("en", "en-IN"):
+        return text
+
+    cache_key = (source_lang, target_lang, text)
+    if cache_key in _CACHE:
+        return _CACHE[cache_key]
+
+    translators = (
+        lambda: _translate_google_gtx(text, target_lang, source_lang),
+        lambda: _translate_mymemory(text, target_lang, source_lang),
+    )
+    for translator in translators:
+        try:
+            translated = translator()
+            if translated and translated.strip().lower() != text.strip().lower():
+                _CACHE[cache_key] = translated
+                return translated
+        except Exception:
+            continue
+
+    return text
+
+
+def translate_many(texts: list, target_lang: str, source_lang: str = "auto") -> list:
+    if not texts:
+        return []
+    if target_lang == "en" and source_lang in ("en", "en-IN"):
+        return list(texts)
+
+    output = list(texts)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = {
+            pool.submit(
+                translate_text, str(value), target_lang, source_lang
+            ): index
+            for index, value in enumerate(texts)
+        }
+        for future in as_completed(futures):
+            index = futures[future]
+            try:
+                output[index] = future.result()
+            except Exception:
+                pass
+    return output
+
+
+def _extract_json_object(raw: str):
+    if not raw:
+        return None
+
+    cleaned = re.sub(
+        r"^```(?:json)?\s*|\s*```$",
+        "",
+        raw.strip(),
+        flags=re.S,
+    ).strip()
+
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
+    except Exception:
+        pass
+
+    match = re.search(r"\{.*\}", cleaned, flags=re.S)
+    if match:
+        try:
+            parsed = json.loads(match.group(0))
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            pass
+
+    return None
+
+
+def query_free_ai(english_query: str):
+    """
+    Ask the free text-generation endpoint for suggestions tailored to the
+    current question. The returned suggestions are not treated as verified.
+    """
+    intent = detect_intent(english_query)
+    category_text = ", ".join(intent["categories"]) or "the topic in the question"
+    state_text = intent["state"] or "the state, if one is mentioned"
+
+    system_prompt = (
+        "You are VaaniSeva, an Indian government-scheme discovery assistant. "
+        "Answer only with valid JSON using exactly these keys: "
+        '{"direct_summary":"...", "schemes":[{"title":"...",'
+        '"summary":"...", "documents":["..."], "url":"https://..."}]}. '
+        "Give 2 or 3 suggestions that directly match the user's CURRENT request. "
+        f"The detected topic is {category_text}; the detected state is {state_text}. "
+        "Do not switch to a different topic. Do not repeat generic results for "
+        "unrelated questions. If the question asks about students, focus on "
+        "education and scholarships; if it asks about farmers, focus on "
+        "agriculture; if it asks about businesses, focus on MSME and enterprise "
+        "support; similarly match health, housing, employment, women, or senior "
+        "citizen requests. Do not claim that the person is eligible. "
+        "Do not invent exact benefit amounts or eligibility conditions. "
+        "Use concise summaries. Use official Indian government URLs only; "
+        "if you do not know a specific official scheme URL, use "
+        "https://www.myscheme.gov.in/ ."
+    )
+    user_prompt = (
+        "Answer this request as the main topic. Do not let older unrelated "
+        f"topics override it:\n{english_query}"
+    )
+
+    try:
+        response = requests.post(
+            "https://text.pollinations.ai",
+            json={
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                "seed": random.randint(1, 999999),
+                "jsonMode": True,
+                "private": True,
+                "stream": False,
+            },
+            timeout=12,
+        )
+        response.raise_for_status()
+        obj = _extract_json_object(response.text)
+        if not obj:
+            return None
+
+        raw_schemes = obj.get("schemes") or []
+        cards = []
+
+        for scheme in raw_schemes[:5]:
+            if not isinstance(scheme, dict):
+                continue
+
+            title = str(scheme.get("title") or "").strip()
+            summary = str(scheme.get("summary") or "").strip()
+            if not title or not summary:
+                continue
+
+            card = {
+                "title": title[:140],
+                "summary": summary[:500],
+            }
+
+            # A model-generated result must relate to the detected category.
+            if not is_relevant_result(card, intent):
+                continue
+
+            documents = scheme.get("documents")
+            if not isinstance(documents, list):
+                documents = []
+            card["documents"] = [
+                str(document).strip()
+                for document in documents[:5]
+                if str(document).strip()
+            ]
+
+            url = str(scheme.get("url") or "").strip()
+            if not is_official_government_url(url):
+                # Do not display unverified or non-government destinations.
+                url = (
+                    "https://www.myscheme.gov.in/search?q="
+                    + quote_plus(english_query)
+                )
+            card["url"] = url
+            cards.append(card)
+
+            if len(cards) == 3:
+                break
+
+        if not cards:
+            return None
+
+        direct_summary = str(obj.get("direct_summary") or "").strip()
+        if not direct_summary:
+            direct_summary = (
+                f"Here are suggestions related to your request about "
+                f"{category_text}. Please verify each scheme's current "
+                f"details and eligibility on its official portal."
+            )
+
+        return {
+            "source_mode": "pollinations_free_ai",
+            "direct_summary": direct_summary[:1000],
+            "results": cards,
+        }
+
+    except Exception as error:
+        print("VaaniSeva AI search error:", error)
+        return None
+
+
+def query_free_web_fallback(english_query: str) -> dict:
+    """
+    Category-aware fallback. It deliberately does not invent scheme names:
+    it sends the user to a category-specific search on the official portal.
+    """
+    intent = detect_intent(english_query)
+    categories = intent["categories"]
+    state = intent["state"] or "India"
+
+    category_labels = {
+        "student": "student scholarships and education support",
+        "farmer": "farmer and agriculture support",
+        "business": "small business, MSME and entrepreneurship support",
+        "health": "healthcare, medical assistance and health insurance",
+        "housing": "housing and home-construction assistance",
+        "employment": "employment, livelihood and skill-training support",
+        "women": "women's welfare and support schemes",
+        "senior_citizen": "senior-citizen and pension support",
+    }
+
+    if categories:
+        topic = ", ".join(category_labels.get(c, c) for c in categories)
+        title = f"Official scheme search: {topic.title()}"
+        summary = (
+            f"I could not reliably retrieve individual scheme details for "
+            f"your request about {topic} in {state}. I have prepared a "
+            f"relevant search on the official myScheme portal. Open the "
+            f"portal, review the scheme details, and confirm eligibility "
+            f"and required documents with the official source."
+        )
+    else:
+        topic = english_query.strip() or "government assistance"
+        title = f"Search official schemes for: {topic[:90]}"
+        summary = (
+            f"I could not confidently identify a specific scheme for "
+            f"'{topic}'. Use the official myScheme portal search to find "
+            f"matching central and state schemes, then verify the current "
+            f"eligibility conditions and documents."
+        )
+
+    search_terms = english_query
+    search_url = (
+        "https://www.myscheme.gov.in/search?q="
+        + quote_plus(search_terms)
+    )
+
+    return {
+        "source_mode": "official_portal_fallback",
+        "direct_summary": summary,
+        "results": [
+            {
+                "title": title,
+                "summary": summary,
+                "documents": [
+                    "Check the selected scheme's official document list."
+                ],
+                "url": search_url,
+            }
+        ],
+    }
+
+
+def _is_follow_up_question(query: str) -> bool:
+    q = (query or "").lower().strip()
+    phrases = (
+        "tell me more", "more details", "explain that", "that scheme",
+        "those schemes", "the first one", "first scheme",
+        "what about it", "and what else", "continue",
+    )
+    return any(phrase in q for phrase in phrases)
+
+
+@app.route("/")
+def index():
+    return send_from_directory(".", "index.html")
+
+
+@app.route("/api/translate-batch", methods=["POST"])
+def translate_batch():
+    payload = request.get_json(silent=True) or {}
+    texts = payload.get("texts") or []
+    if not isinstance(texts, list):
+        return jsonify({"error": "texts must be a list"}), 400
+
+    lang = (payload.get("lang") or "en-IN").strip()
+    source_lang = (payload.get("source_lang") or "auto").strip()
+    target_lang = LANG_CODE_MAP.get(lang, "en")
+    return jsonify({
+        "translations": translate_many(texts, target_lang, source_lang)
+    })
+
+
+@app.route("/api/tts")
+def tts_audio():
+    text = (request.args.get("text") or "").strip()[:190]
+    lang = (request.args.get("lang") or "en-IN").strip()
+    target_lang = LANG_CODE_MAP.get(lang, "en")
+
+    if not text:
+        return Response(status=400)
+
+    try:
+        response = requests.get(
+            "https://translate.google.com/translate_tts",
+            params={
+                "ie": "UTF-8",
+                "client": "tw-ob",
+                "tl": target_lang,
+                "q": text,
+            },
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=5,
+        )
+        response.raise_for_status()
+        return Response(response.content, mimetype="audio/mpeg")
+    except Exception as error:
+        print("VaaniSeva TTS error:", error)
+        return Response(status=502)
+
+
+@app.route("/api/voice-query", methods=["POST"])
+def voice_query():
+    payload = request.get_json(silent=True) or {}
+    raw_query = (payload.get("query") or "").strip()
+    lang = (payload.get("lang") or "en-IN").strip()
+    target_lang = LANG_CODE_MAP.get(lang, "en")
+
+    if not raw_query:
+        return jsonify({"error": "Please speak or type a question first."}), 400
+
+    # Translate only the current question first. This prevents older questions
+    # from accidentally taking over a new, unrelated search.
+    english_query = translate_text(raw_query, "en", "auto")
+
+    history = payload.get("history", [])
+    if not isinstance(history, list):
+        history = []
+    history = history[-8:]
+
+    previous_user_text = " ".join(
+        str(message.get("content", ""))
+        for message in history
+        if isinstance(message, dict) and message.get("role") == "user"
+    )
+    previous_assistant_text = " ".join(
+        str(message.get("content", ""))
+        for message in history
+        if isinstance(message, dict) and message.get("role") == "assistant"
+    )
+
+    question_lower = english_query.lower()
+    memory_reply = None
+
+    if any(phrase in question_lower for phrase in (
+        "which state", "what state", "state did i mention",
+        "which state did i say",
+    )):
+        previous_state = detect_intent(previous_user_text)["state"]
+        if previous_state:
+            memory_reply = f"You previously mentioned {previous_state.title()}."
+        else:
+            memory_reply = (
+                "I could not find a state mentioned in our previous conversation."
+            )
+
+    elif any(phrase in question_lower for phrase in (
+        "what topic", "which topic", "what category",
+        "what was i asking about",
+    )):
+        previous_categories = detect_intent(previous_user_text)["categories"]
+        if previous_categories:
+            memory_reply = (
+                "Your previous question was about "
+                + ", ".join(previous_categories)
+                + " assistance schemes."
+            )
+        else:
+            memory_reply = (
+                "I could not identify the topic from our previous conversation."
+            )
+
+    elif _is_follow_up_question(question_lower):
+        # For a follow-up only, include recent context. For a fresh topic,
+        # search the current query by itself.
+        if previous_assistant_text:
+            english_query = (
+                "The user is asking a follow-up to this previous assistant "
+                "response:\n"
+                + previous_assistant_text[-1200:]
+                + "\n\nFollow-up question: "
+                + english_query
+                + "\nAnswer the follow-up without changing the original topic."
+            )
+
+    if memory_reply:
+        localized_reply = (
+            memory_reply
+            if target_lang == "en"
+            else translate_text(memory_reply, target_lang, "en")
+        )
+        return jsonify({
+            "query": raw_query,
+            "english_query": english_query,
+            "lang": lang,
+            "spoken_reply": localized_reply,
+            "engine": {
+                "source_mode": "conversation_memory",
+                "direct_summary": localized_reply,
+                "results": [],
+            },
+        })
+
+    # Search the current query. Do not concatenate every old question:
+    # doing so caused unrelated searches to influence one another.
+    search_data = query_free_ai(english_query)
+    if not search_data:
+        search_data = query_free_web_fallback(english_query)
+
+    raw_results = search_data.get("results") or []
+    if not raw_results:
+        search_data = query_free_web_fallback(english_query)
+        raw_results = search_data["results"]
+
+    english_reply = search_data.get("direct_summary") or (
+        f"Here is information related to your request: "
+        f"{raw_results[0]['title']}. {raw_results[0]['summary']}"
+    )
+
+    if target_lang == "en":
+        return jsonify({
+            "query": raw_query,
+            "english_query": english_query,
+            "lang": lang,
+            "spoken_reply": english_reply,
+            "engine": search_data,
+        })
+
+    flat_inputs = [english_reply]
+    for item in raw_results:
+        flat_inputs.append(item["title"])
+        flat_inputs.append(item["summary"])
+        flat_inputs.extend(item.get("documents", []))
+
+    translated_flat = translate_many(flat_inputs, target_lang, "en")
+
+    index = 0
+    localized_reply = translated_flat[index]
+    index += 1
+    localized_results = []
+
+    for item in raw_results:
+        title = translated_flat[index]
+        index += 1
+        summary = translated_flat[index]
+        index += 1
+
+        document_count = len(item.get("documents", []))
+        documents = translated_flat[index:index + document_count]
+        index += document_count
+
+        localized_results.append({
+            "title": title,
+            "summary": summary,
+            "documents": documents,
+            "url": item["url"],
+        })
+
+    localized_engine = dict(search_data)
+    localized_engine["results"] = localized_results
+
+    return jsonify({
+        "query": raw_query,
+        "english_query": english_query,
+        "lang": lang,
+        "spoken_reply": localized_reply,
+        "engine": localized_engine,
+    })
+
+
+if __name__ == "__main__":
+    app.run(host="127.0.0.1", port=5000, debug=True)
